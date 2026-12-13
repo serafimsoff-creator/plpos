@@ -11,9 +11,8 @@ function win:runUpdate()
 
   computer.beep(800, 0.05)
   local inet = component.proxy(inetAddr)
-  local dot = string.char(46)
   local nocache = "?t=" .. tostring(math.floor(computer.uptime() * 1000))
-  local RAW = "https://raw" .. dot .. "githubusercontent" .. dot .. "com/serafimsoff-creator/plpos/main/"
+  local RAW = "https://raw.githubusercontent.com/serafimsoff-creator/plpos/main/"
 
   local function dl(url)
     local ok, req = pcall(inet.request, url)
@@ -27,7 +26,7 @@ function win:runUpdate()
     return d
   end
 
-  local initCode = dl(RAW .. "init" .. dot .. "lua" .. nocache)
+  local initCode = dl(RAW .. "init.lua" .. nocache)
   if not initCode or #initCode < 100 then
     self.status = "ERROR: Failed to download /init.lua!"
     return
@@ -36,7 +35,7 @@ function win:runUpdate()
   OS.bootFS.write(h, initCode)
   OS.bootFS.close(h)
 
-  local list = dl(RAW .. "apps" .. dot .. "txt" .. nocache)
+  local list = dl(RAW .. "apps.txt" .. nocache)
   if not list or list == "" then
     self.status = "WARNING: init.lua OK, apps.txt missing!"
     return
