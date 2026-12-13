@@ -15,11 +15,17 @@ local function download(path)
   if not address then return nil, "No Internet Card." end
 
   local url = RAW_URL .. path .. "?t=" .. tostring(math.floor(computer.uptime() * 1000))
-  local requestOK, response = pcall(component.proxy(address).request, url)
+  local requestOK, response, requestResult = pcall(component.proxy(address).request, url)
   if not requestOK then return nil, tostring(response) end
-  if not response then return nil, "No response from server." end
+  local iterator
+  if type(response) == "function" then
+    iterator, response = response, requestResult
+  end
+  if not response and not iterator then
+    return nil, tostring(requestResult or "No response from server.")
+  end
 
-  if response.finishConnect then
+  if response and response.finishConnect then
     local deadline = computer.uptime() + 10
     local connected = false
     while computer.uptime() < deadline do
@@ -41,18 +47,31 @@ local function download(path)
   end
 
   local chunks = {}
-  while true do
-    local readOK, chunk, readError = pcall(response.read, 2048)
+  if response and response.read then
+    while true do
+      local readOK, chunk, readError = pcall(response.read, 2048)
+      if not readOK then
+        closeResponse(response)
+        return nil, tostring(chunk)
+      end
+      if not chunk then
+        closeResponse(response)
+        if readError then return nil, tostring(readError) end
+        break
+      end
+      chunks[#chunks + 1] = chunk
+    end
+  elseif iterator then
+    local readOK, readError = pcall(function()
+      for chunk in iterator do chunks[#chunks + 1] = chunk end
+    end)
     if not readOK then
       closeResponse(response)
-      return nil, tostring(chunk)
+      return nil, tostring(readError)
     end
-    if not chunk then
-      closeResponse(response)
-      if readError then return nil, tostring(readError) end
-      break
-    end
-    chunks[#chunks + 1] = chunk
+    closeResponse(response)
+  else
+    return nil, "Invalid response from server."
   end
 
   local data = table.concat(chunks)
