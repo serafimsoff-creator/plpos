@@ -6,82 +6,104 @@ local win = {
   status = "Press [Update All] or Enter."
 }
 
-math.randomseed(math.floor(computer.uptime() * 1000))
+local function closeResponse(response)
+  if response and response.close then pcall(response.close) end
+end
 
 local function download(path)
   local address = component.list("internet")()
-  if not address then
-    return nil, "No Internet Card."
-  end
+  if not address then return nil, "No Internet Card." end
 
-  local url = RAW_URL .. path .. "?t=" .. tostring(math.random(1, 2147483647))
-  local ok, response = pcall(component.proxy(address).request, url)
-  if not ok then
-    return nil, tostring(response)
-  end
-  if not response then
-    return nil, "No response."
-  end
+  local url = RAW_URL .. path .. "?t=" .. tostring(math.floor(computer.uptime() * 1000))
+  local requestOK, response = pcall(component.proxy(address).request, url)
+  if not requestOK then return nil, tostring(response) end
+  if not response then return nil, "No response from server." end
 
   if response.finishConnect then
-    local deadline = computer.uptime() + 5
+    local deadline = computer.uptime() + 10
     local connected = false
     while computer.uptime() < deadline do
-      local finishOK, ready, err = pcall(response.finishConnect)
-      if not finishOK then
-        pcall(response.close)
-        return nil, tostring(ready)
+      local finishOK, ready, connectError = pcall(response.finishConnect)
+      if not finishOK or connectError then
+        closeResponse(response)
+        return nil, tostring(connectError or ready or "Connection failed.")
       end
       if ready then
         connected = true
         break
       end
-      if err then
-        pcall(response.close)
-        return nil, tostring(err)
-      end
       computer.pullSignal(0.05)
     end
     if not connected then
-      pcall(response.close)
+      closeResponse(response)
       return nil, "Connection timed out."
     end
   end
 
   local chunks = {}
   while true do
-    local readOK, chunk = pcall(response.read, 2048)
+    local readOK, chunk, readError = pcall(response.read, 2048)
     if not readOK then
-      pcall(response.close)
+      closeResponse(response)
       return nil, tostring(chunk)
     end
-    if not chunk then break end
+    if not chunk then
+      closeResponse(response)
+      if readError then return nil, tostring(readError) end
+      break
+    end
     chunks[#chunks + 1] = chunk
   end
-  pcall(response.close)
-  return table.concat(chunks)
+
+  local data = table.concat(chunks)
+  if data == "" then return nil, "Server returned an empty file." end
+  return data
 end
 
-local function writeFile(path, contents)
-  local openOK, file, err = pcall(OS.bootFS.open, path, "w")
-  if not openOK then
-    return false, tostring(file)
+local function ensureDirectory(fs, path)
+  if fs.exists(path) then
+    return fs.isDirectory(path), "Path is not a directory: " .. path
   end
-  if not file then
-    return false, tostring(err or "Could not open file.")
+  local ok, err = fs.makeDirectory(path)
+  if not ok and not fs.exists(path) then
+    return false, tostring(err or "Cannot create " .. path)
   end
+  return true
+end
 
-  local writeOK, ok, writeError = pcall(OS.bootFS.write, file, contents)
-  local closeOK, closed, closeError = pcall(OS.bootFS.close, file)
-  if not writeOK then
-    return false, tostring(ok)
+local function writeFile(fs, path, contents)
+  local openOK, file, openError = pcall(fs.open, path, "w")
+  if not openOK then return false, tostring(file) end
+  if not file then return false, tostring(openError or "Cannot open " .. path) end
+
+  local writeOK, result, writeError = pcall(fs.write, file, contents)
+  local closeOK, closeResult, closeError = pcall(fs.close, file)
+  if not writeOK then return false, tostring(result) end
+  if not result then return false, tostring(writeError or "Cannot write " .. path) end
+  if not closeOK or closeResult == false then
+    return false, tostring(closeError or "Cannot close " .. path)
   end
-  if not ok then
-    return false, tostring(writeError or "Could not write file.")
+  return true
+end
+
+local function rename(fs, from, to)
+  local callOK, result, err = pcall(fs.rename, from, to)
+  if not callOK then return false, tostring(result) end
+  if not result then return false, tostring(err or "Rename failed.") end
+  return true
+end
+
+local function removeTree(fs, path)
+  if not fs.exists(path) then return true end
+  if fs.isDirectory(path) then
+    for _, child in ipairs(fs.list(path) or {}) do
+      local clean = child:gsub("/$", "")
+      local ok, err = removeTree(fs, path .. "/" .. clean)
+      if not ok then return false, err end
+    end
   end
-  if not closeOK or not closed then
-    return false, tostring(closeError or closed)
-  end
+  local ok, err = fs.remove(path)
+  if not ok then return false, tostring(err or "Cannot remove " .. path) end
   return true
 end
 
@@ -90,22 +112,44 @@ local function appFilename(entry)
     or entry:match("^([%w_-]+%.lua)$")
 end
 
+local function restore(fs, entries)
+  local errors = {}
+  for i = #entries, 1, -1 do
+    local entry = entries[i]
+    if entry.installed and fs.exists(entry.target) then
+      local ok, err = fs.remove(entry.target)
+      if not ok then
+        errors[#errors + 1] = tostring(err or ("Cannot remove " .. entry.target))
+      end
+    end
+    if entry.backedUp and fs.exists(entry.backup) then
+      local ok, err = rename(fs, entry.backup, entry.target)
+      if not ok then errors[#errors + 1] = entry.target .. ": " .. err end
+    end
+  end
+  return #errors == 0, table.concat(errors, "; ")
+end
+
 function win:runUpdate()
-  if not OS.bootFS then
+  local fs = OS.bootFS
+  if not fs then
     self.status = "ERROR: Boot filesystem unavailable."
+    return
+  end
+  if not fs.rename then
+    self.status = "ERROR: Filesystem does not support safe updates."
     return
   end
 
   self.status = "Downloading init.lua..."
   local initCode, err = download("init.lua")
   if not initCode then
-    self.status = "ERROR: init.lua: " .. unicode.sub(err, 1, 30)
+    self.status = "ERROR: init.lua: " .. unicode.sub(tostring(err or "Unknown download error."), 1, 26)
     return
   end
-
   local initChunk, syntaxError = load(initCode, "=/init.lua")
   if not initChunk then
-    self.status = "ERROR: Invalid init.lua: " .. unicode.sub(tostring(syntaxError), 1, 24)
+    self.status = "ERROR: Invalid init.lua: " .. unicode.sub(tostring(syntaxError), 1, 20)
     return
   end
 
@@ -113,64 +157,113 @@ function win:runUpdate()
   local appList
   appList, err = download("apps.txt")
   if not appList then
-    self.status = "ERROR: apps.txt: " .. unicode.sub(err, 1, 30)
+    self.status = "ERROR: apps.txt: " .. unicode.sub(tostring(err or "Unknown download error."), 1, 26)
     return
   end
 
-  local apps = {}
+  local apps, seen = {}, {}
   for line in (appList .. "\n"):gmatch("([^\r\n]*)\r?\n") do
     local entry = line:match("^%s*(.-)%s*$")
-    if entry ~= "" then
+    if entry ~= "" and not entry:match("^#") then
       local filename = appFilename(entry)
-      if not filename then
-        self.status = "ERROR: Invalid app entry: " .. unicode.sub(entry, 1, 24)
+      if not filename or seen[filename] then
+        self.status = "ERROR: Invalid app entry: " .. unicode.sub(entry, 1, 20)
         return
       end
-
+      seen[filename] = true
       self.status = "Downloading " .. filename .. "..."
       local code
       code, err = download(entry)
       if not code then
-        self.status = "ERROR: " .. filename .. ": " .. unicode.sub(err, 1, 24)
+        self.status = "ERROR: " .. filename .. ": "
+          .. unicode.sub(tostring(err or "Unknown download error."), 1, 20)
         return
       end
-      apps[#apps + 1] = {filename = filename, code = code}
+      local appChunk, appSyntaxError = load(code, "=" .. filename)
+      if not appChunk then
+        self.status = "ERROR: Invalid " .. filename .. ": "
+          .. unicode.sub(tostring(appSyntaxError), 1, 16)
+        return
+      end
+      apps[#apps + 1] = {path = "/apps/" .. filename, contents = code}
     end
   end
-
-  local madeDirectory, directoryError = OS.bootFS.makeDirectory("/apps")
-  if not madeDirectory and not OS.bootFS.exists("/apps") then
-    self.status = "ERROR: /apps: " .. tostring(directoryError or "Cannot create directory.")
+  if #apps == 0 then
+    self.status = "ERROR: apps.txt contains no apps."
     return
   end
 
-  local saved, saveError = writeFile("/init.lua", initCode)
-  if not saved then
-    self.status = "ERROR: /init.lua: " .. unicode.sub(saveError, 1, 30)
+  local stageRoot = "/.plpos-update-" .. tostring(math.floor(computer.uptime() * 1000))
+  if fs.exists(stageRoot) then
+    self.status = "ERROR: Update staging path already exists."
     return
   end
-
-  for _, app in ipairs(apps) do
-    saved, saveError = writeFile("/apps/" .. app.filename, app.code)
-    if not saved then
-      self.status = "ERROR: " .. app.filename .. ": " .. unicode.sub(saveError, 1, 24)
+  local ok, stageError = ensureDirectory(fs, stageRoot)
+  if not ok then
+    self.status = "ERROR: " .. unicode.sub(tostring(stageError), 1, 30)
+    return
+  end
+  for _, dir in ipairs({stageRoot .. "/new/apps", stageRoot .. "/backup/apps"}) do
+    ok, stageError = ensureDirectory(fs, dir)
+    if not ok then
+      removeTree(fs, stageRoot)
+      self.status = "ERROR: " .. unicode.sub(tostring(stageError), 1, 30)
       return
     end
   end
 
-  for _, retired in ipairs({"hello.lua", "market.lua"}) do
-    local path = "/apps/" .. retired
-    if OS.bootFS.exists(path) then
-      local removed, removeError = OS.bootFS.remove(path)
-      if not removed then
-        self.status = "Updated; cannot remove " .. retired .. ": " .. unicode.sub(tostring(removeError), 1, 18)
-        return
-      end
+  local entries = {}
+  for _, app in ipairs(apps) do entries[#entries + 1] = app end
+  entries[#entries + 1] = {path = "/init.lua", contents = initCode}
+
+  for _, entry in ipairs(entries) do
+    local staged = stageRoot .. "/new" .. entry.path
+    ok, stageError = writeFile(fs, staged, entry.contents)
+    if not ok then
+      removeTree(fs, stageRoot)
+      self.status = "ERROR: Stage failed: " .. unicode.sub(tostring(stageError), 1, 22)
+      return
     end
+    entry.staged = staged
+    entry.target = entry.path
+    entry.backup = stageRoot .. "/backup" .. entry.path
   end
 
+  local committed = {}
+  for _, entry in ipairs(entries) do
+    if fs.exists(entry.target) then
+      local backedUp, backupError = rename(fs, entry.target, entry.backup)
+      if not backedUp then
+        local restored, restoreError = restore(fs, committed)
+        removeTree(fs, stageRoot)
+        self.status = restored
+          and ("ERROR: Backup failed: " .. unicode.sub(backupError, 1, 20))
+          or ("ROLLBACK ERROR: " .. unicode.sub(restoreError, 1, 20))
+        return
+      end
+      entry.backedUp = true
+    end
+    committed[#committed + 1] = entry
+
+    local installed, installError = rename(fs, entry.staged, entry.target)
+    if not installed then
+      local restored, restoreError = restore(fs, committed)
+      if restored then removeTree(fs, stageRoot) end
+      self.status = restored
+        and ("ERROR: Install failed: " .. unicode.sub(installError, 1, 20))
+        or ("ROLLBACK ERROR: Keep " .. unicode.sub(stageRoot, 1, 20))
+      return
+    end
+    entry.installed = true
+  end
+
+  local cleaned, cleanupError = removeTree(fs, stageRoot)
+  if not cleaned then
+    self.status = "Updated; backup cleanup failed: " .. unicode.sub(tostring(cleanupError), 1, 16)
+    return
+  end
   computer.beep(1200, 0.15)
-  self.status = "DONE! init.lua + " .. #apps .. " apps. Reboot!"
+  self.status = "DONE! " .. #apps .. " apps + init.lua. Reboot!"
 end
 
 function win:draw(x, y, w)
@@ -191,9 +284,7 @@ function win:onClick(rx, ry)
 end
 
 function win:onKey(_, code)
-  if code == 28 then
-    self:runUpdate()
-  end
+  if code == 28 then self:runUpdate() end
 end
 
 return win
