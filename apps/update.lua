@@ -1,12 +1,12 @@
-local PAL, dot = OS.PAL, string.char(46)
-local RAW = "https://raw" .. dot .. "githubusercontent" .. dot .. "com/serafimsoff-creator/plpos/main/"
+local PAL = OS.PAL
+local RAW = "https://raw.githubusercontent.com/serafimsoff-creator/plpos/main/"
 local win = {title = "System Updater", status = "Press [Update All] or Enter."}
 
-local function dl(u)
+local function dl(path)
   local ia = component.list("internet")()
   if not ia then return nil end
   local nc = "?t=" .. math.floor(computer.uptime() * 1000)
-  local ok, r = pcall(component.proxy(ia).request, u .. nc)
+  local ok, r = pcall(component.proxy(ia).request, RAW .. path .. nc)
   if not ok or not r then return nil end
   local d = ""
   repeat local c = r.read(2048) d = d .. (c or "") until not c
@@ -16,18 +16,22 @@ end
 
 function win:runUpdate()
   if not OS.bootFS then self.status = "ERROR: No HDD!" return end
-  local ic = dl(RAW .. "init" .. dot .. "lua")
+  local lst = dl("apps.txt")
+  if not lst or lst == "" then self.status = "ERROR: No apps.txt!" return end
+  local ic = dl("init.lua")
   if not ic or #ic < 100 or not load(ic) then self.status = "ERROR: Bad init.lua!" return end
   local f = OS.bootFS.open("/init.lua", "w") OS.bootFS.write(f, ic) OS.bootFS.close(f)
-  local lst = dl(RAW .. "apps" .. dot .. "txt")
-  if not lst or lst == "" then self.status = "ERROR: No apps.txt!" return end
   if not OS.bootFS.exists("/apps") then OS.bootFS.makeDirectory("/apps") end
   local n = 0
-  for l in (lst .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+  for l in lst:gmatch("[^\r\n]+") do
     local p = l:match("^%s*(.-)%s*$")
     if p ~= "" then
-      local c = dl(RAW .. p)
-      if c and #c > 10 then local hf = OS.bootFS.open("/" .. p, "w") OS.bootFS.write(hf, c) OS.bootFS.close(hf) n = n + 1 end
+      local c = dl(p)
+      if not c or #c <= 10 then self.status = "ERROR: Failed to download " .. p return end
+      local hf = OS.bootFS.open("/" .. p, "w")
+      OS.bootFS.write(hf, c)
+      OS.bootFS.close(hf)
+      n = n + 1
     end
   end
   computer.beep(1200, 0.15)
