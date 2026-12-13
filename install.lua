@@ -18,8 +18,14 @@ local function download(url)
   local ok, req = pcall(internet.request, url)
   if not ok or not req then return nil end
   local data = ""
-  for chunk in req do
-    data = data .. chunk
+  local readOK, readError = pcall(function()
+    for chunk in req do
+      data = data .. chunk
+    end
+  end)
+  if req.close then pcall(req.close) end
+  if not readOK then
+    return nil, tostring(readError)
   end
   return data
 end
@@ -58,27 +64,72 @@ if not listData or listData == "" then
   return
 end
 
-print("Formatting target drive...")
-for _, item in ipairs(dst.list("/") or {}) do
-  dst.remove("/" .. item)
+if not dst.exists("/apps") then
+  local ok, err = dst.makeDirectory("/apps")
+  if not ok then
+    print("ERROR: Cannot create /apps: " .. tostring(err))
+    return
+  end
 end
-dst.makeDirectory("/apps")
-pcall(dst.setLabel, "PLPOS 1.0")
+if dst.setLabel then pcall(dst.setLabel, "PLPOS 1.0") end
 
+local installed, failed = 0, {}
 for line in (listData .. "\n"):gmatch("(.-)\n") do
   local path = line:gsub("\r", ""):match("^%s*(.-)%s*$")
-  if path ~= "" and not path:match("^#") then
+  if path ~= "" and not path:match("^#") and path:match("^[%w_/-]+%.lua$") then
     io.write("Downloading /" .. path .. " ... ")
-    local content = download(BASE_URL .. path)
-    if content then
-      local h = dst.open("/" .. path, "w")
-      dst.write(h, content)
-      dst.close(h)
-      print("OK (" .. #content .. " B)")
+    local content, downloadError = download(BASE_URL .. path)
+    if content and content ~= "" then
+      local parent = path:match("^(.*)/[^/]+$")
+      local canWrite = true
+      if parent and not dst.exists("/" .. parent) then
+        local dirOK, dirError = dst.makeDirectory("/" .. parent)
+        if not dirOK then
+          print("FAILED: " .. tostring(dirError))
+          table.insert(failed, path)
+          canWrite = false
+        end
+      end
+      if canWrite then
+        local h = dst.open("/" .. path, "w")
+        if not h then
+          print("FAILED: cannot open destination")
+          table.insert(failed, path)
+        else
+          local writeOK, writeError = dst.write(h, content)
+          dst.close(h)
+          if writeOK then
+            installed = installed + 1
+            print("OK (" .. #content .. " B)")
+          else
+            print("FAILED: " .. tostring(writeError))
+            table.insert(failed, path)
+          end
+        end
+      end
     else
-      print("FAILED!")
+      print("FAILED: " .. tostring(downloadError or "empty response"))
+      table.insert(failed, path)
     end
   end
 end
 
-print("\nInstallation complete! Remove OpenOS floppy and type 'reboot'.")
+if #failed == 0 then
+  for _, retired in ipairs({"hello.lua", "market.lua"}) do
+    local path = "/apps/" .. retired
+    if dst.exists(path) then
+      local ok, err = dst.remove(path)
+      if not ok then
+        table.insert(failed, retired .. " cleanup: " .. tostring(err))
+      end
+    end
+  end
+end
+
+if #failed > 0 then
+  print(string.format("\nInstallation incomplete: %d/%d files copied.", installed, installed + #failed))
+  print("Failed: " .. table.concat(failed, ", "))
+else
+  print(string.format("\nInstallation complete: %d files copied.", installed))
+  print("Remove the installer media and reboot.")
+end

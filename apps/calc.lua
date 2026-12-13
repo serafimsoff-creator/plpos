@@ -19,7 +19,13 @@ function win:press(k)
     if self.op == "+" then res = self.acc + cur
     elseif self.op == "-" then res = self.acc - cur
     elseif self.op == "*" then res = self.acc * cur
-    elseif self.op == "/" then res = (cur ~= 0) and (self.acc / cur) or 0 end
+    elseif self.op == "/" then
+      if cur == 0 then
+        self.display, self.op, self.resetNext = "Error", nil, true
+        return
+      end
+      res = self.acc / cur
+    end
     self.display, self.op, self.resetNext = tostring(res), nil, true
   end
 end

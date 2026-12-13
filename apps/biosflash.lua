@@ -266,7 +266,6 @@ function win:draw(x, y, w)
   OS.text(x + 2, y + 6, "1:Boot  2:Floppy  3:Repair init  4:Reinstall", PAL.WIN_FG, PAL.WIN_BG)
   OS.text(x + 2, y + 8, unicode.sub(self.status, 1, w - 4), PAL.ACCENT, PAL.WIN_BG)
 end
-1
 function win:onClick(rx, ry)
   if ry >= 3 and ry <= 6 then
     if rx >= 2 and rx <= 18 then

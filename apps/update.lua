@@ -158,6 +158,17 @@ function win:runUpdate()
     end
   end
 
+  for _, retired in ipairs({"hello.lua", "market.lua"}) do
+    local path = "/apps/" .. retired
+    if OS.bootFS.exists(path) then
+      local removed, removeError = OS.bootFS.remove(path)
+      if not removed then
+        self.status = "Updated; cannot remove " .. retired .. ": " .. unicode.sub(tostring(removeError), 1, 18)
+        return
+      end
+    end
+  end
+
   computer.beep(1200, 0.15)
   self.status = "DONE! init.lua + " .. #apps .. " apps. Reboot!"
 end

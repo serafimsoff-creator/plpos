@@ -22,7 +22,7 @@ function win:runUpdate()
 
   local inet = component.proxy(inetAddr)
   local dot = string.char(46)
-  local BASE_URL = "https://raw" .. dot .. "githubusercontent" .. dot .. "com/serafimsoff-creator/os_windows_lua_1" .. dot .. "0/main/"
+  local BASE_URL = "https://raw" .. dot .. "githubusercontent" .. dot .. "com/serafimsoff-creator/plpos/main/"
 
   local function download(url)
     local ok, req = pcall(inet.request, url)

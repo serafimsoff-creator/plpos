@@ -192,7 +192,7 @@ end
 -- ============================================================================
 -- Оконный менеджер, меню Programs и главный цикл (Part 2/2)
 -- ============================================================================
-local windows = {}
+local openApps = {}
 local minimized = {}
 local activeIdx = 1
 local sysMenuOpen = false
@@ -204,10 +204,10 @@ local dragState = nil
 local cascadeOffset = 0
 
 local function bringToFront(idx)
-  if idx >= 1 and idx < #windows then
-    table.insert(windows, table.remove(windows, idx))
+  if idx >= 1 and idx < #openApps then
+    table.insert(openApps, table.remove(openApps, idx))
   end
-  activeIdx = #windows > 0 and #windows or 1
+  activeIdx = #openApps > 0 and #openApps or 1
 end
 
 local function refreshPrograms()
@@ -227,7 +227,7 @@ function OS.openDialog(title, prompt, initial, callback)
 end
 
 function OS.openApp(id, arg)
-  for i, w in ipairs(windows) do
+  for i, w in ipairs(openApps) do
     if w.id == id then
       bringToFront(i)
       if arg and w.loadTarget then w:loadTarget(arg) end
@@ -237,8 +237,8 @@ function OS.openApp(id, arg)
   for i, w in ipairs(minimized) do
     if w.id == id then
       table.remove(minimized, i)
-      table.insert(windows, w)
-      activeIdx = #windows
+      table.insert(openApps, w)
+      activeIdx = #openApps
       if arg and w.loadTarget then w:loadTarget(arg) end
       return
     end
@@ -278,8 +278,8 @@ function OS.openApp(id, arg)
   newWin.x = 1 + ((2 + cascadeOffset * 2) % maxX)
   newWin.y = 2 + ((1 + cascadeOffset) % (maxY - 1))
   cascadeOffset = cascadeOffset + 1
-  table.insert(windows, newWin)
-  activeIdx = #windows
+  table.insert(openApps, newWin)
+  activeIdx = #openApps
 end
 
 local function bootSplash()
@@ -289,11 +289,12 @@ local function bootSplash()
   local boxCol = isTier1 and 0xFFFFFF or 0x00AAAA
   OS.rect(1, 1, W, H, bg, 0xFFFFFF, " ")
   local cx, cy = math.floor(W / 2), math.floor(H / 2)
-  OS.rect(cx - 10, cy - 4, 9, 3, boxCol, 0xFFFFFF, " ")
-  OS.rect(cx + 1,  cy - 4, 9, 3, boxCol, 0xFFFFFF, " ")
-  OS.rect(cx - 10, cy,     9, 3, boxCol, 0xFFFFFF, " ")
-  OS.rect(cx + 1,  cy,     9, 3, boxCol, 0xFFFFFF, " ")
-  OS.text(cx - 10, cy + 4, "PLPOS 1.0 (" .. (isTier1 and "Tier 1" or "Color") .. ")", 0xFFFFFF, bg)
+  local logoW, logoH = math.min(24, W - 2), math.min(5, H - 2)
+  local logoX = math.max(1, math.floor((W - logoW) / 2) + 1)
+  local logoY = math.max(1, cy - math.floor(logoH / 2))
+  OS.box(logoX, logoY, logoW, logoH, boxCol, 0xFFFFFF)
+  OS.text(math.max(1, cx - 2), logoY + 1, "PLPOS", 0xFFFFFF, boxCol)
+  OS.text(math.max(1, cx - 5), logoY + logoH + 1, "PLPOS 1.0", 0xFFFFFF, bg)
   flushScreen()
   local deadline = computer.uptime() + 0.8
   while computer.uptime() < deadline do
@@ -317,7 +318,7 @@ local function drawUI()
   end
 
   local areaY, areaH = 2, H - 2
-  for i, win in ipairs(windows) do
+  for i, win in ipairs(openApps) do
     local wx, wy, ww, wh
     if win.maximized or isTier1 then
       wx, wy, ww, wh = 1, areaY, W, areaH
@@ -346,8 +347,8 @@ local function drawUI()
   end
 
   OS.rect(1, H, W, 1, PAL.MENU_BG, barFg, " ")
-  local curEn, maxEn = computer.energy() or 0, computer.maxEnergy() or 1
-  local pct = math.min(100, math.max(0, math.floor((curEn / maxEn) * 100 + 0.5)))
+  local curEn, maxEn = computer.energy() or 0, computer.maxEnergy() or 0
+  local pct = maxEn > 0 and math.min(100, math.max(0, math.floor((curEn / maxEn) * 100 + 0.5))) or 0
   local batStr = string.format("%d%%", pct)
   local batFg = barFg
   if not isTier1 then
@@ -436,7 +437,7 @@ while true do
       elseif dir > 0 and progScroll > 1 then progScroll = progScroll - 1 end
     elseif not dialog and not sysMenuOpen then
       local x, y = ev[3], ev[4]
-      local win = windows[activeIdx]
+      local win = openApps[activeIdx]
       local rect = win and win._rect
       if win and win.onScroll and rect
         and OS.inRect(x, y, rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2) then
@@ -514,22 +515,22 @@ while true do
       end
 
     else
-      for i = #windows, 1, -1 do
-        local win = windows[i]
+      for i = #openApps, 1, -1 do
+        local win = openApps[i]
         local r = win._rect
         if r and OS.inRect(x, y, r.x, r.y, r.w, r.h) then
           bringToFront(i)
           if y == r.y then
             if x >= r.x + r.w - 10 and x <= r.x + r.w - 8 then
-              table.insert(minimized, table.remove(windows, #windows))
-              activeIdx = #windows > 0 and #windows or 1
+              table.insert(minimized, table.remove(openApps, #openApps))
+              activeIdx = #openApps > 0 and #openApps or 1
               dragState = nil
             elseif x >= r.x + r.w - 7 and x <= r.x + r.w - 5 then
               win.maximized = not win.maximized
               dragState = nil
             elseif x >= r.x + r.w - 4 and x <= r.x + r.w - 2 then
-              table.remove(windows, #windows)
-              activeIdx = #windows > 0 and #windows or 1
+              table.remove(openApps, #openApps)
+              activeIdx = #openApps > 0 and #openApps or 1
               dragState = nil
             else
               dragState = {win = win, offX = x - r.x, offY = y - r.y}
@@ -556,8 +557,8 @@ while true do
       elseif char >= 32 and char ~= 127 then
         dialog.value = dialog.value .. unicode.char(char)
       end
-    elseif windows[activeIdx] and windows[activeIdx].onKey then
-      windows[activeIdx]:onKey(char, code)
+    elseif openApps[activeIdx] and openApps[activeIdx].onKey then
+      openApps[activeIdx]:onKey(char, code)
     end
   end
 end

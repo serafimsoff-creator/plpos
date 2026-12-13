@@ -7,6 +7,7 @@ function win:reset()
   self.board[4][4], self.board[5][5] = 2, 2
   self.board[4][5], self.board[5][4] = 1, 1
   self.status = "Your turn (X)"
+  self.finished = false
 end
 win:reset()
 
@@ -41,7 +42,29 @@ function win:aiMove()
     self.board[br][bc] = 2
     for _, cell in ipairs(bestFlips) do self.board[cell[1]][cell[2]] = 2 end
   end
-  self.status = "Your turn (X)"
+  local hasPlayerMove, hasAIMove = false, false
+  for r = 1, 8 do
+    for c = 1, 8 do
+      if #self:getFlips(r, c, 1) > 0 then hasPlayerMove = true end
+      if #self:getFlips(r, c, 2) > 0 then hasAIMove = true end
+    end
+  end
+  if not hasPlayerMove and not hasAIMove then
+    local playerCount, aiCount = 0, 0
+    for r = 1, 8 do
+      for c = 1, 8 do
+        if self.board[r][c] == 1 then playerCount = playerCount + 1
+        elseif self.board[r][c] == 2 then aiCount = aiCount + 1 end
+      end
+    end
+    self.status = playerCount > aiCount and "You win!" or (aiCount > playerCount and "AI wins!" or "Draw!")
+    self.finished = true
+  elseif hasPlayerMove then
+    self.status = "Your turn (X)"
+  else
+    self.status = "No move - AI turn"
+    self:aiMove()
+  end
 end
 
 function win:draw(x, y, w, h)
@@ -60,6 +83,7 @@ end
 
 function win:onClick(rx, ry)
   if ry == 1 and rx >= 2 and rx <= 8 then self:reset() return end
+  if self.finished then return end
   local r, c = ry - 1, math.floor(rx / 2)
   if r >= 1 and r <= 8 and c >= 1 and c <= 8 then
     local fl = self:getFlips(r, c, 1)
