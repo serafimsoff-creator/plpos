@@ -1,3 +1,4 @@
+apps/biosflash.lua
 apps/calc.lua
 apps/chat.lua
 apps/clock.lua
