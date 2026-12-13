@@ -199,6 +199,41 @@ local sysMenuOpen = false
 local progMenuOpen = false
 local progList = {}
 local progScroll = 1
+local fnHeld = false
+local delMode = false
+OS.clipboard = ""
+
+function OS.deleteAppFull(id)
+  if not id or not bootFS then return false end
+  if id == "exec" or id == "market" or id == "update" then
+    OS.openDialog("Protected", "System app cannot be deleted!", "", function() end)
+    return false
+  end
+  for _, p in ipairs({"/apps/"..id..".lua", "/apps/"..id, "/"..id..".cfg", "/"..id.."_id.cfg"}) do
+    if bootFS.exists(p) then bootFS.remove(p) end
+  end
+  computer.beep(600, 0.08)
+  return true
+end
+
+function OS.pasteText(txt)
+  if not txt or txt == "" then return end
+  if dialog then
+    dialog.value = dialog.value .. txt:gsub("[
+]", "")
+  else
+    local top = windows[#windows]
+    if top and top.onKey then
+      for i = 1, unicode.len(txt) do
+        local ch = unicode.sub(txt, i, i)
+        if ch == "
+" then top:onKey(13, 28)
+        elseif ch ~= "
+" then top:onKey(unicode.byte(ch), 0) end
+      end
+    end
+  end
+end
 local dialog = nil
 local dragState = nil
 local cascadeOffset = 0
@@ -391,7 +426,7 @@ local function drawUI()
         OS.text(px + 2, 2 + i, unicode.sub(label, 1, boxW - 4), barFg, PAL.MENU_BG)
       end
     end
-    OS.text(px + 2, 2 + boxH - 1, "[Up] [Dn] [Ref]", barFg, PAL.MENU_BG)
+    OS.text(px + 2, 2 + boxH - 1, delMode and "[DEL:ON] [Ref]" or "[Up][Dn][Ref][Del]", delMode and 0xAA0000 or barFg, PAL.MENU_BG)
   end
 
   if dialog then
@@ -458,13 +493,16 @@ while true do
         if y == 2 + boxH - 1 then
           if x >= px + 2 and x <= px + 5 and progScroll > 1 then progScroll = progScroll - 1
           elseif x >= px + 7 and x <= px + 10 and progScroll + maxVis <= #progList then progScroll = progScroll + 1
-          elseif x >= px + 12 and x <= px + 16 then refreshPrograms() progScroll = 1 end
+          elseif x >= px + 10 and x <= px + 14 then refreshPrograms() progScroll = 1 elseif x >= px + 15 and x <= px + 20 then delMode = not delMode end
         else
           local idx = progScroll + (y - 3)
           if progList[idx] then
             local targetId = progList[idx]
-            progMenuOpen, sysMenuOpen = false, false
-            OS.openApp(targetId)
+            if delMode then
+              OS.deleteAppFull(targetId); refreshPrograms(); delMode = false
+            else
+              progMenuOpen, sysMenuOpen = false, false; OS.openApp(targetId)
+            end
           end
         end
       else
@@ -534,6 +572,7 @@ while true do
 
   elseif name == "key_down" then
     local char, code = ev[3], ev[4]
+    if code == 221 or code == 56 or code == 184 then fnHeld = true end
     if dialog then
       if code == 28 then
         local cb, val = dialog.callback, dialog.value
