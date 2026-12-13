@@ -428,11 +428,21 @@ while true do
   elseif name == "drop" then
     dragState = nil
 
-  elseif name == "scroll" and progMenuOpen then
+  elseif name == "scroll" then
     local dir = ev[5]
-    local maxVis = math.min(12, H - 5)
-    if dir < 0 and progScroll + maxVis <= #progList then progScroll = progScroll + 1
-    elseif dir > 0 and progScroll > 1 then progScroll = progScroll - 1 end
+    if progMenuOpen then
+      local maxVis = math.min(12, H - 5)
+      if dir < 0 and progScroll + maxVis <= #progList then progScroll = progScroll + 1
+      elseif dir > 0 and progScroll > 1 then progScroll = progScroll - 1 end
+    elseif not dialog and not sysMenuOpen then
+      local x, y = ev[3], ev[4]
+      local win = windows[activeIdx]
+      local rect = win and win._rect
+      if win and win.onScroll and rect
+        and OS.inRect(x, y, rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2) then
+        win:onScroll(x - rect.x, y - rect.y, dir)
+      end
+    end
 
   elseif name == "touch" then
     local x, y, btn = ev[3], ev[4], ev[5]
